@@ -40,11 +40,11 @@ a:focus-visible, summary:focus-visible { outline:3px solid #39795d; outline-offs
 .skip { position:absolute; left:1rem; top:-6rem; background:var(--paper); padding:.7rem; z-index:5; }
 .skip:focus { top:.4rem; }
 .top { background:var(--paper); border-bottom:1px solid var(--line); }
-.top nav, .wrap, footer { width:min(100% - 2rem, 74rem); margin:auto; }
+.top nav, .wrap, footer { width:100%; padding-inline:clamp(1rem,2.25vw,3rem); }
 .top nav { min-height:4rem; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.5rem 1rem; }
 .brand { font-weight:800; text-decoration:none; letter-spacing:.015em; }
 .navlinks, .actions { display:flex; align-items:center; flex-wrap:wrap; gap:.65rem 1.1rem; }
-.wrap { padding:clamp(1.2rem,4vw,3rem) 0; }
+.wrap { padding-block:clamp(1.2rem,4vw,3rem); }
 .hero { padding:clamp(1.4rem,4vw,3.5rem); border:1px solid #bed8c9; border-radius:1.4rem; background:linear-gradient(135deg,#eef7ef,#dcefe1); }
 .eyebrow { color:var(--accent); font-size:.84rem; font-weight:800; letter-spacing:.075em; }
 .hero h1 { font-size:clamp(2rem,5vw,4.2rem); line-height:1.13; margin:.35rem 0 .8rem; letter-spacing:-.035em; }
@@ -65,7 +65,8 @@ a:focus-visible, summary:focus-visible { outline:3px solid #39795d; outline-offs
 .chapter-link:hover, .chapter-link[aria-current="page"] { background:var(--wash); }
 .chapter-link[aria-current="page"] { font-weight:800; }
 .chapter-num { color:var(--quiet); font-variant-numeric:tabular-nums; }
-.reader { display:grid; grid-template-columns:minmax(13rem,16rem) minmax(0,1fr); gap:clamp(1rem,3vw,2rem); align-items:start; }
+.reader { display:grid; grid-template-columns:clamp(13rem,17vw,18rem) minmax(0,1fr); gap:clamp(1rem,2.4vw,2.25rem); align-items:start; }
+.reader > div { min-width:0; }
 .course-nav { padding:.85rem; min-width:0; }
 .desktop-nav { position:sticky; top:1rem; max-height:calc(100vh - 2rem); overflow:auto; }
 .mobile-nav { display:none; }
@@ -77,7 +78,7 @@ summary { cursor:pointer; font-weight:750; color:var(--accent); }
 .prose h2 { margin:2rem 0 .7rem; padding-bottom:.4rem; border-bottom:1px solid var(--line); }
 .prose h3 { margin:1.55rem 0 .6rem; }
 .prose h4 { margin:1.3rem 0 .45rem; }
-.prose p { max-width:74ch; }
+
 .prose ul, .prose ol { padding-left:1.6rem; }
 .prose li { margin:.25rem 0; }
 .breadcrumb { color:var(--quiet); font-size:.9rem; margin:0 0 .7rem; }
@@ -102,7 +103,7 @@ blockquote { border-inline-start:.25rem solid #58856c; margin:1rem 0; padding:.5
 .turn { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.7rem; margin-top:1rem; }
 .turn a { display:block; padding:.7rem .8rem; border:1px solid var(--line); border-radius:.65rem; background:var(--paper); }
 .home-doc { margin:2rem 0 0; }
-footer { color:var(--quiet); border-top:1px solid var(--line); padding:1.2rem 0 2rem; font-size:.88rem; }
+footer { color:var(--quiet); border-top:1px solid var(--line); padding-block:1.2rem 2rem; font-size:.88rem; }
 @media (max-width:66rem) { .phases { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 @media (max-width:50rem) { .reader { display:block; } .desktop-nav { display:none; } .mobile-nav { display:block; margin-bottom:.75rem; } }
 @media (max-width:34rem) { .phases { grid-template-columns:1fr; } td,th { min-width:6rem; } .turn { grid-template-columns:1fr; } }
@@ -110,7 +111,6 @@ footer { color:var(--quiet); border-top:1px solid var(--line); padding:1.2rem 0 
 
 def html_path(path: Path) -> Path:
     return path.with_name("index.html") if path.name == "README.md" else path.with_suffix(".html")
-
 
 def rewrite_link(match: re.Match) -> str:
     """保持 Markdown 的相对目录结构，外部链接和页内定位不变。"""
@@ -126,7 +126,6 @@ def rewrite_link(match: re.Match) -> str:
         return match.group(0)
     return 'href="' + urlunsplit(url._replace(path=path.as_posix())) + '"'
 
-
 SITE_NAME = "Fluxbot 学习教程"
 GITHUB_URL = "https://github.com/xie-good/learn-fluxbot"
 PHASES = (
@@ -136,13 +135,11 @@ PHASES = (
     ("面试冲刺", "把实现原理讲清楚，用实战证明能力。", 13, 17),
 )
 
-
 @dataclass(frozen=True)
 class Chapter:
     number: int
     title: str
     source: Path
-
 
 def chapters() -> list[Chapter]:
     result = []
@@ -154,11 +151,9 @@ def chapters() -> list[Chapter]:
         result.append(Chapter(int(source.parent.name[:2]), title, source))
     return result
 
-
 def href_to(source: Path, output_path: Path) -> str:
     target = OUTPUT_DIR / html_path(source.relative_to(PROJECT_ROOT))
     return html.escape(Path(os.path.relpath(target, output_path.parent)).as_posix(), quote=True)
-
 
 def chapter_list(rows: list[Chapter], output_path: Path, current: Chapter | None = None) -> str:
     links = []
@@ -170,7 +165,6 @@ def chapter_list(rows: list[Chapter], output_path: Path, current: Chapter | None
             f'<span class="chapter-num">{row.number:02}</span><span>{html.escape(row.title)}</span></a></li>'
         )
     return "<ol>" + "".join(links) + "</ol>"
-
 
 def format_content(md_content: str) -> tuple[str, list[dict]]:
     parser = markdown.Markdown(
@@ -186,10 +180,7 @@ def format_content(md_content: str) -> tuple[str, list[dict]]:
     )
     return content, parser.toc_tokens
 
-
-
 MERMAID_BLOCK = re.compile(r'<pre><code class="language-mermaid">(.*?)</code></pre>', re.DOTALL)
-
 
 def render_diagrams(content: str, output_path: Path, title: str) -> str:
     """构建站点时输出独立 SVG；没有安装渲染器的本地构建仍可读源码。"""
@@ -236,7 +227,6 @@ def render_diagrams(content: str, output_path: Path, title: str) -> str:
 
     return MERMAID_BLOCK.sub(replace, content)
 
-
 def heading_list(tokens: list[dict]) -> list[dict]:
     items = []
     for token in tokens:
@@ -244,7 +234,6 @@ def heading_list(tokens: list[dict]) -> list[dict]:
             items.append(token)
         items.extend(heading_list(token.get("children", [])))
     return items
-
 
 def lesson_intro(content: str, tokens: list[dict]) -> str:
     headings = heading_list(tokens)
@@ -257,7 +246,6 @@ def lesson_intro(content: str, tokens: list[dict]) -> str:
     )
     toc = f'<details class="on-page"><summary>本页提纲</summary><ul>{links}</ul></details>'
     return re.sub(r"(</h1>)", lambda match: match[0] + toc, content, count=1) if "</h1>" in content else toc + content
-
 
 def home_content(content: str, rows: list[Chapter], output_path: Path) -> str:
     first = href_to(rows[0].source, output_path)
@@ -282,7 +270,6 @@ def home_content(content: str, rows: list[Chapter], output_path: Path) -> str:
         f'<div class="phases">{"".join(cards)}</div>'
         f'<article class="prose home-doc">{content}</article>'
     )
-
 
 def reader_content(content: str, tokens: list[dict], rows: list[Chapter], output_path: Path,
                    current: Chapter | None, home: str) -> str:
@@ -309,7 +296,6 @@ def reader_content(content: str, tokens: list[dict], rows: list[Chapter], output
         f'<details class="course-nav mobile-nav"><summary>查看课程目录</summary>{nav}</details>'
         f'<div>{trail}<article class="prose">{lesson_intro(content, tokens)}</article>{footer}</div></div>'
     )
-
 
 def convert_md_to_html(md_path: Path, rows: list[Chapter]):
     relative = md_path.relative_to(PROJECT_ROOT)
@@ -349,7 +335,6 @@ def convert_md_to_html(md_path: Path, rows: list[Chapter]):
     output_path.write_text(full_html, encoding="utf-8")
     print(f"  Generated: {output_path.relative_to(OUTPUT_DIR)}")
 
-
 def main():
     print("生成 Fluxbot 学习站")
     rows = chapters()
@@ -369,7 +354,6 @@ def main():
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, target)
     print(f"打开 {OUTPUT_DIR / 'index.html'} 开始学习。")
-
 
 if __name__ == "__main__":
     main()
