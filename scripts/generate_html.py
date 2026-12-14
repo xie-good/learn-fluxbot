@@ -13,6 +13,8 @@ import html
 import os
 import re
 import shutil
+import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
@@ -91,6 +93,11 @@ td,th { text-align:left; vertical-align:top; padding:.55rem .75rem; border-botto
 th { background:var(--wash); }
 blockquote { border-inline-start:.25rem solid #58856c; margin:1rem 0; padding:.5rem 1rem; background:var(--bg); }
 .prose img { max-width:100%; height:auto; border-radius:.55rem; }
+.diagram { margin:1.25rem 0; border:1px solid var(--line); border-radius:.65rem; padding:1rem; background:var(--paper); }
+.diagram img { display:block; margin:0 auto; }
+.diagram figcaption { margin:.5rem 0; color:var(--quiet); font-size:.9rem; }
+.diagram figcaption a { margin-inline-start:.7rem; }
+.diagram-source { font-size:.88rem; }
 .prose hr { border:0; border-top:1px solid var(--line); margin:1.5rem 0; }
 .turn { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.7rem; margin-top:1rem; }
 .turn a { display:block; padding:.7rem .8rem; border:1px solid var(--line); border-radius:.65rem; background:var(--paper); }
@@ -180,6 +187,56 @@ def format_content(md_content: str) -> tuple[str, list[dict]]:
     return content, parser.toc_tokens
 
 
+
+MERMAID_BLOCK = re.compile(r'<pre><code class="language-mermaid">(.*?)</code></pre>', re.DOTALL)
+
+
+def render_diagrams(content: str, output_path: Path, title: str) -> str:
+    """构建站点时输出独立 SVG；没有安装渲染器的本地构建仍可读源码。"""
+    cli = os.environ.get("LEARN_MERMAID_CLI")
+    count = 0
+
+    def replace(match: re.Match) -> str:
+        nonlocal count
+        count += 1
+        label = html.escape(f"图 {count}：{title}", quote=True)
+        source = (
+            '<details class="diagram-source"><summary>查看 Mermaid 源码</summary>'
+            f"{match[0]}</details>"
+        )
+        if not cli:
+            return (
+                '<figure class="diagram"><figcaption>'
+                f"{label}（本次本地构建未渲染）</figcaption>{source}</figure>"
+            )
+        asset = output_path.with_name(f"{output_path.stem}-mermaid-{count}.svg")
+        asset.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="learn-mermaid-") as scratch:
+            path = Path(scratch)
+            diagram = path / "diagram.mmd"
+            diagram.write_text(html.unescape(match[1]), encoding="utf-8")
+            config = path / "mermaid.json"
+            config.write_text(
+                '{"securityLevel":"strict","htmlLabels":false,'
+                '"theme":"neutral","themeVariables":{"fontFamily":"Noto Sans CJK SC, sans-serif"}}',
+                encoding="utf-8",
+            )
+            command = [cli, "-i", str(diagram), "-o", str(asset), "-c", str(config), "-b", "white"]
+            try:
+                subprocess.run(command, check=True, timeout=120)
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise RuntimeError(f"无法生成 {output_path.name} 的第 {count} 张 Mermaid 图") from exc
+        if not asset.is_file() or "<svg" not in asset.read_text(encoding="utf-8")[:1024]:
+            raise RuntimeError(f"无效的 Mermaid 输出：{asset.name}")
+        url = html.escape(asset.name, quote=True)
+        return (
+            f'<figure class="diagram"><img src="{url}" alt="{label}" loading="lazy">'
+            f'<figcaption>{label}<a href="{url}">打开大图</a></figcaption>{source}</figure>'
+        )
+
+    return MERMAID_BLOCK.sub(replace, content)
+
+
 def heading_list(tokens: list[dict]) -> list[dict]:
     items = []
     for token in tokens:
@@ -260,6 +317,7 @@ def convert_md_to_html(md_path: Path, rows: list[Chapter]):
     md_content = md_path.read_text(encoding="utf-8-sig")
     title = next((line[2:] for line in md_content.splitlines() if line.startswith("# ")), md_path.stem)
     content, tokens = format_content(md_content)
+    content = render_diagrams(content, output_path, title)
     home = href_to(PROJECT_ROOT / "README.md", output_path)
     is_home = relative == Path("README.md")
     current = next((c for c in rows if c.source == md_path), None)
