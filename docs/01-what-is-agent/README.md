@@ -19,9 +19,6 @@
 
 ---
 
-![AI Agent 概念漫画](../../comics/01-agent-concept.png)
-
-*哆啦A梦带你理解 AI Agent：能自主思考、使用工具的智能助手*
 
 ## 1.1 AI Agent 的定义
 
@@ -127,7 +124,7 @@ LLM 只是一个"大脑"，它只能思考和说话。而 Agent 有"手"——�
 
 LLM 的"记忆"仅限于上下文窗口（如 128K tokens），窗口之外的信息就丢失了。Agent 有专门的记忆模块：
 - **短期记忆**：当前对话的上下文
-- **长期记忆**：跨会话持久化的信息（如 Nanobot 的 MEMORY.md）
+- **长期记忆**：跨会话持久化的信息（如 Fluxbot 的 MEMORY.md）
 
 **3. Agent 能"自主决策循环"**
 
@@ -258,9 +255,9 @@ Agent 能对自己的行动结果进行评估和反思：
 │              长期记忆实现方案                   │
 ├──────────────────────────────────────────────┤
 │                                              │
-│  1. 文件存储（Nanobot 方案）                   │
+│  1. 文件存储（Fluxbot 方案）                   │
 │     MEMORY.md → 结构化的长期记忆               │
-│     HISTORY.md → 完整的交互历史                │
+│     SQLite → 会话规范历史                │
 │                                              │
 │  2. 向量数据库                                │
 │     存储 embedding，语义检索                   │
@@ -277,26 +274,17 @@ Agent 能对自己的行动结果进行评估和反思：
 └──────────────────────────────────────────────┘
 ```
 
-#### Nanobot 的记忆系统（预览）
+#### Fluxbot 的记忆系统（预览）
 
-Nanobot 采用了简洁而优雅的双文件记忆方案：
+长期偏好可以存成 Markdown；会话规范历史与展示历史由 SQLite 分开维护。当前创作者档案还拥有自己的运营记忆，不和其他档案混用。
 
-```markdown
-# MEMORY.md（长期记忆）
-- 用户偏好：喜欢简洁回答，常用 Python
-- 项目信息：正在开发电商后台系统
-- 重要决策：数据库选择 PostgreSQL
+~~~markdown
+# 教学示例：长期偏好
+- 先给结论，再列证据和限制。
+- 当前开发工具档案偏好短视频口播。
+~~~
 
-# HISTORY.md（交互历史）
-## 2026-04-01 10:30
-用户请求分析代码性能问题...
-Agent 使用 profiling 工具定位到瓶颈...
-```
-
-这种设计的优雅之处在于：
-- 完全透明，用户可以直接查看和编辑记忆文件
-- 无需额外的向量数据库等基础设施
-- 以 Workspace 为中心，自然隔离不同项目的记忆
+短期对话、可持久化偏好和创作者业务状态用途不同。详见 [07 - 记忆系统实战](../07-memory-system/README.md)。
 
 ### 1.3.3 Tool Use（工具使用）
 
@@ -340,7 +328,7 @@ Agent 使用 profiling 工具定位到瓶颈...
 
 **MCP 协议（标准化方案）**：
 
-MCP（Model Context Protocol）是 Anthropic 提出的工具调用标准化协议，让工具可以跨不同 Agent 框架复用。Nanobot 原生支持 MCP。（详见第 5 章）
+MCP（Model Context Protocol）是 Anthropic 提出的工具调用标准化协议，让工具可以跨不同 Agent 框架复用。Fluxbot 原生支持 MCP。（详见第 5 章）
 
 #### 面试中关于工具使用的常见问题
 
@@ -350,7 +338,7 @@ MCP（Model Context Protocol）是 Anthropic 提出的工具调用标准化协�
 
 **Q: 如果 Agent 调用工具出错了怎么办？**
 
-> A: 好的 Agent 框架有错误处理机制。工具调用失败后，错误信息会返回给 LLM，LLM 会分析错误原因（如参数错误、权限不足），然后决定是修改参数重试、换一个工具，还是向用户报告错误。在 Nanobot 中，工具执行结果（包括错误）都会返回给 AgentRunner，由 LLM 决定下一步行动。
+> A: 好的 Agent 框架有错误处理机制。工具调用失败后，错误信息会返回给 LLM，LLM 会分析错误原因（如参数错误、权限不足），决定是否在权限内修改参数重试；权限不足应报告限制，不能绕过。在 Fluxbot 中，工具执行结果（包括错误）都会返回给 AgentRunner，由 LLM 决定下一步行动。
 
 ---
 
@@ -425,13 +413,13 @@ Final Answer: "Apple (AAPL) 当前股价 $245.32。
 期间最高触及 $248.90，最低回落至 $225.10。整体呈上涨趋势。"
 ```
 
-### ReAct 在 Nanobot 中的体现
+### ReAct 在 Fluxbot 中的体现
 
-Nanobot 的 `AgentRunner` 本质上实现了 ReAct 循环：
+Fluxbot 的 `AgentRunner` 本质上实现了 ReAct 循环：
 
 ```python
 # 简化的 ReAct 循环（伪代码）
-for iteration in range(max_iterations):  # 最多 40 次
+for iteration in range(max_iterations):  # 教学预算，不代表实际默认值
     # Thought + Action: LLM 思考并决定行动
     response = provider.chat_with_retry(messages)
     
@@ -459,7 +447,7 @@ for iteration in range(max_iterations):  # 最多 40 次
 
 > **面试官问："请解释 ReAct 框架"**
 >
-> 回答："ReAct 是 Reasoning + Acting 的缩写，核心思想是让 AI Agent 在推理（Thought）和行动（Action）之间交替循环。每一轮，LLM 先根据当前状态进行推理（Thought），决定下一步该做什么；然后执行具体行动（Action），比如调用工具；接着观察行动结果（Observation）；再进入下一轮推理。这个循环持续进行，直到任务完成或达到最大迭代次数。Nanobot 的 AgentRunner 就是一个经典的 ReAct 循环实现，默认最多迭代 40 次。"
+> 回答："ReAct 是 Reasoning + Acting 的缩写，核心思想是让 AI Agent 在推理（Thought）和行动（Action）之间交替循环。每一轮，LLM 先根据当前状态进行推理（Thought），决定下一步该做什么；然后执行具体行动（Action），比如调用工具；接着观察行动结果（Observation）；再进入下一轮推理。这个循环持续进行，直到任务完成或达到最大迭代次数。Fluxbot 的 AgentRunner 就是一个经典的 ReAct 循环实现，达到当前运行预算时停止。"
 
 ---
 
@@ -521,7 +509,7 @@ for iteration in range(max_iterations):  # 最多 40 次
 └─────────────────────────────────────────────────────────────┘
 ```
 
-### 在 Nanobot 中的具体实现
+### 在 Fluxbot 中的具体实现
 
 ```
 用户消息 → Channel(Telegram/Discord/...) → MessageBus(Inbound Queue)
@@ -532,7 +520,7 @@ for iteration in range(max_iterations):  # 最多 40 次
         → ToolRegistry 执行工具调用
         → 将结果加入消息列表
         → 继续循环或结束
-    → MemoryStore 保存记忆
+    → SessionState 按会话代次提交历史
     → MessageBus(Outbound Queue) → Channel → 用户
 ```
 
@@ -540,140 +528,17 @@ for iteration in range(max_iterations):  # 最多 40 次
 
 ## 1.6 主流 Agent 框架对比
 
-### 框架对比总览
+| 名称 | 适合观察的侧面 |
+|---|---|
+| Fluxbot | 一个工作台怎样把运行时、可持久化会话和垂类业务接起来 |
+| LangChain 生态 | 框架积木如何复用，以及模型和工具怎么连 |
+| CrewAI | 角色、多 Agent 任务与协作 |
 
-| 维度 | **Nanobot** | **LangChain** | **CrewAI** | **AutoGPT** | **OpenClaw** |
-|------|-------------|---------------|------------|-------------|--------------|
-| **开发者** | 香港大学 HKUDS | Harrison Chase | João Moura | Toran Richards | 清华系团队 |
-| **语言** | Python | Python/JS | Python | Python | Python |
-| **代码量** | ~4,000 行 | ~50 万行 | ~3 万行 | ~10 万行 | ~43 万行 |
-| **GitHub Stars** | 37K+ | 100K+ | 25K+ | 170K+ | 15K+ |
-| **核心定位** | 超轻量级个人 Agent | Agent 开发框架/工具链 | 多 Agent 协作 | 自主通用 AI | 全栈 Agent 平台 |
-| **MCP 支持** | 原生支持 | 通过扩展 | 有限 | 无原生支持 | 支持 |
-| **记忆系统** | 文件系统(MEMORY.md) | 多种后端 | 内置 | 内置 | 多模态记忆 |
-| **多平台** | 8+ 平台 | 需自行集成 | 无 | Web UI | 有限 |
-| **学习曲线** | 低 | 高 | 中 | 中 | 高 |
-| **适用场景** | 个人助理/小团队 | 复杂 AI 应用 | 多Agent协作 | 自主任务 | 企业级 |
-| **首次发布** | 2026年2月 | 2022年10月 | 2023年12月 | 2023年3月 | 2025年 |
-
-### 详细分析
-
-#### Nanobot（本项目重点）
-
-**优势**：
-- 代码极简（~4000 行），一个周末就能读完全部源码
-- 架构清晰，非常适合学习 Agent 设计思想
-- MCP 原生支持，紧跟技术趋势
-- 多平台支持（微信、飞书、钉钉、Telegram 等），接地气
-- MIT 开源，无商业限制
-
-**局限**：
-- 单 Agent 为主，多 Agent 协作能力有限
-- 生态不如 LangChain 丰富
-- 发布时间较短，社区还在成长
-
-#### LangChain
-
-**优势**：
-- 生态最丰富，几乎所有 LLM 和工具都有集成
-- 文档详尽，社区庞大
-- LCEL (LangChain Expression Language) 灵活强大
-
-**局限**：
-- 代码量大，抽象层过多，学习曲线陡峭
-- "胶水代码"感重，过度封装
-- 性能开销大
-
-#### CrewAI
-
-**优势**：
-- 多 Agent 协作是其强项
-- 角色定义直观
-- 与 LangChain 集成好
-
-**局限**：
-- 单 Agent 场景下过于复杂
-- 依赖 LangChain 生态
-
-#### AutoGPT
-
-**优势**：
-- 先驱项目，引领了 Agent 热潮
-- 完全自主运行的理念
-
-**局限**：
-- 实际可靠性有限
-- Token 消耗大
-- 容易陷入循环
-
-### 面试推荐说法
-
-> "我学习过多个 Agent 框架，重点研究了 Nanobot。选择 Nanobot 的原因有三：第一，它只有 4000 行 Python 代码，便于深入理解 Agent 的核心设计思想，而不是被框架的复杂抽象所困扰；第二，它虽然轻量但五脏俱全——记忆系统、MCP 协议、多平台支持、子 Agent 机制一应俱全；第三，它是 2026 年的新项目，代表了 Agent 框架设计的最新趋势。"
-
----
+应用与开发框架不解决同一个问题。别用代码行数和星标代替职责分析。
 
 ## 1.7 Agent 的发展历史
 
-### AI Agent 发展时间线（2023-2026）
-
-```
-2023
-├── 03月  AutoGPT 发布，引爆 AI Agent 热潮
-├── 04月  BabyAGI 发布，简约 Agent 设计
-├── 06月  Lilian Weng 发表 "LLM Powered Autonomous Agents"
-│         → 系统定义了 Planning + Memory + Tool Use 三要素
-├── 07月  MetaGPT 发布，多 Agent 软件开发
-├── 10月  LangChain 发布 LangGraph
-├── 11月  OpenAI 发布 GPTs（自定义 Agent）
-└── 12月  CrewAI 发布，聚焦多 Agent 协作
-
-2024
-├── 01月  OpenAI 发布 Assistants API（内置工具调用）
-├── 03月  Devin AI 发布（AI 软件工程师），引发 Agent 应用热潮
-├── 05月  Claude 3 发布，强推理能力推动 Agent 发展
-├── 06月  Function Calling 成为 LLM 标配
-├── 08月  Cursor / Windsurf 等 AI IDE 爆火
-├── 11月  Anthropic 发布 MCP 协议
-│         → 定义了 AI 工具调用的标准化协议
-└── 12月  Agent 框架百花齐放，生态日趋成熟
-
-2025
-├── 01月  OpenAI 发布 Operator（Web Agent）
-├── 03月  MCP 协议被广泛采用
-│         → OpenAI、Google、Microsoft 纷纷支持
-├── 05月  Claude 3.5 的 Computer Use 推动 GUI Agent
-├── 06月  企业级 Agent 平台兴起
-├── 09月  多模态 Agent 成为趋势
-└── 12月  Agent 在企业中规模落地
-
-2026
-├── 01月  Agent 成为 AI 应用主流范式
-├── 02月  HKUDS/nanobot 发布 ← 我们学习的项目
-│         → 超轻量级 Agent 框架，迅速获得 37K+ Stars
-├── 03月  MCP 生态全面成熟
-│         → 各类 MCP Server 生态丰富
-└── 04月  你正在学习本指南！
-```
-
-### 关键里程碑解读
-
-**2023：Agent 元年**
-- AutoGPT 的发布标志着 LLM-based Agent 的诞生
-- 学术界和工业界开始系统研究 Agent 架构
-
-**2024：标准化之年**
-- MCP 协议的发布是里程碑事件，解决了工具调用标准化问题
-- Function Calling 成为 LLM 标配，Agent 有了更可靠的工具调用基础
-
-**2025：落地之年**
-- Agent 从概念验证走向生产落地
-- 企业开始大规模采用 Agent 解决方案
-
-**2026：成熟之年**
-- Agent 成为 AI 应用的主流范式
-- 框架设计趋于收敛，Nanobot 代表了"极简而完整"的设计哲学
-
----
+长期来看，很多系统从「生成文字」走到「结构化调用」，再走到「可确认、可追溯的工具流程」。这三者可以共存。协议统一解决接入成本，不能替代权限、可靠性或作者审阅。
 
 ## 1.8 面试话术
 
@@ -683,13 +548,11 @@ for iteration in range(max_iterations):  # 最多 40 次
 
 ### 话术二：为什么 Agent 是 AI 的未来方向
 
-> "单纯的 LLM 就像一个百科全书，能回答问题但不能帮你做事。Agent 则是能实际解决问题的 AI 系统。举个例子，你问 LLM '帮我订明天去上海的机票'，它只会告诉你怎么操作。但 Agent 可以真正地去搜索航班、比价、帮你下单。这种从'问答'到'行动'的转变，就是 Agent 的核心价值。从产业趋势看，各大公司都在布局 Agent，OpenAI 的 Operator、Google 的 Project Astra、还有我学习的 Nanobot 框架，都是这个方向的代表。"
+> "单纯的 LLM 就像一个百科全书，能回答问题但不能帮你做事。Agent 则是能实际解决问题的 AI 系统。举个例子，你问 LLM '帮我订明天去上海的机票'，它只会告诉你怎么操作。但 Agent 可以真正地去搜索航班、比价、帮你下单。这种从'问答'到'行动'的转变，就是 Agent 的核心价值。这种能力需要受控工具和用户授权，并不是大模型自己联网执行。"
 
-### 话术三：解释你选择学习 Nanobot 的原因
+### 话术三：解释你选择学习 Fluxbot 的原因
 
-> "我选择深入学习 Nanobot 框架，主要有三个原因。第一是'以小见大'，Nanobot 只有 4000 行 Python 代码，但它的架构设计涵盖了消息总线、AgentLoop、记忆系统、MCP 协议支持、多平台适配等所有核心模块，非常适合深入理解 Agent 的设计思想。第二是技术前沿性，它原生支持 MCP 协议，这是 2024 年 Anthropic 提出的工具调用标准化协议，代表了 Agent 技术的最新方向。第三是实用性，它支持微信、飞书、钉钉等国内平台，我可以直接用它搭建实际可用的 AI 助手。"
-
----
+> “我可以沿着消息、工具和回执追踪一条完整的工作流，也能观察用户怎样掌握选题和定稿的决定权。我要学的是：系统怎么从能聊变成能交付，还能在重试、刷新时不重复写入。”
 
 ## 1.9 面试常考点总结
 
@@ -728,7 +591,7 @@ for iteration in range(max_iterations):  # 最多 40 次
 
 **Q5: Agent 的记忆系统是怎么设计的？**
 
-> 核心回答思路：分为短期记忆（上下文窗口）和长期记忆（外部存储）。短期记忆利用 LLM 的上下文窗口，但容量有限；长期记忆需要外部存储方案，如 Nanobot 的文件系统方案（MEMORY.md），或者向量数据库方案。好的记忆系统需要解决信息存储、检索、压缩和更新等问题。
+> 核心回答思路：分为短期记忆（上下文窗口）和长期记忆（外部存储）。短期记忆利用 LLM 的上下文窗口，但容量有限；长期记忆需要外部存储方案，如 Fluxbot 的文件系统方案（MEMORY.md），或者向量数据库方案。好的记忆系统需要解决信息存储、检索、压缩和更新等问题。
 
 ---
 
@@ -756,12 +619,10 @@ AI Agent 的核心三要素是 ______、______ 和 ______。
 
 **4. 对比分析**
 
-请对比 Nanobot 和 LangChain 的设计哲学差异。提示：从代码量、架构风格、目标用户三个维度分析。
+请对比 Fluxbot 和 LangChain 的设计哲学差异。提示：从产品职责、架构边界、目标用户三个维度分析。
 
 > 思路：
-> - Nanobot：极简（4000行）、Workspace 为中心、个人开发者
-> - LangChain：全面（50万行+）、抽象层丰富、企业开发者
-> - 核心差异：Nanobot 追求"够用就好"，LangChain 追求"无所不能"
+> Fluxbot 是产品及运行时；LangChain 生态更偏应用开发组件。比较职责边界和实际流程，不比行数。
 
 **5. 设计题**
 
@@ -770,7 +631,7 @@ AI Agent 的核心三要素是 ______、______ 和 ______。
 - 如何处理记忆容量限制？
 - 如何在后续对话中检索相关记忆？
 
-> 思路提示：可以参考 Nanobot 的方案（虚拟工具 save_memory + MEMORY.md），也可以设计向量数据库方案。关键是要考虑"存什么"、"怎么存"、"怎么取"三个问题。
+> 思路提示：可以参考 Fluxbot 对近期会话与长期记忆分别保存的方案，也可以对照向量数据库方案。关键是要考虑"存什么"、"怎么存"、"怎么取"三个问题。
 
 **6. 场景题**
 
@@ -782,7 +643,7 @@ AI Agent 的核心三要素是 ______、______ 和 ______。
 
 **7.** 你认为 AI Agent 目前面临的最大挑战是什么？（可靠性？安全性？成本？）
 
-**8.** 为什么 Nanobot 能用 4000 行代码实现其他框架数万行甚至数十万行才能实现的功能？这说明了什么设计原则？
+**8.** 为什么一个精简的 Agent 工具循环仍需要会话管理和可靠的业务存储？
 
 **9.** 如果 Agent 在执行任务的过程中做出了错误的决策（比如调用了错误的工具），Agent 系统应该如何处理？
 
@@ -792,10 +653,12 @@ AI Agent 的核心三要素是 ______、______ 和 ______。
 
 ## 下一章
 
-准备好了吗？让我们进入下一章，深入了解 Nanobot 项目本身。
+准备好了吗？让我们进入下一章，深入了解 Fluxbot 项目本身。
 
-➡️ [02 - Nanobot 项目概览](../02-nanobot-overview/README.md)
+➡️ [02 - Fluxbot 项目概览](../02-fluxbot-overview/README.md)
 
 ---
 
 > 📝 **本章小结**：AI Agent 是以 LLM 为核心、具备规划、记忆和工具使用能力的自主决策系统。ReAct 框架（Reasoning + Acting）是大多数 Agent 的核心运行范式。理解这些基础概念，是学习任何 Agent 框架的前提。
+
+[返回学习目录](../../README.md)

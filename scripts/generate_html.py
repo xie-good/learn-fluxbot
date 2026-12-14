@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-将 learn-nanobot 项目的所有 Markdown 文档转换为 HTML 格式。
+将 learn-fluxbot 项目的所有 Markdown 文档转换为 HTML 格式。
 
 使用方法:
     pip install markdown
@@ -9,17 +9,21 @@
 输出目录: output/html/
 """
 
+import html
 import os
+import re
+from urllib.parse import urlsplit, urlunsplit
 import shutil
 from pathlib import Path
 
 try:
     import markdown
+    from markdown.extensions.toc import slugify_unicode
 except ImportError:
     print("请先安装 markdown: pip install markdown")
     exit(1)
 
-PROJECT_ROOT = Path(__file__).parent.parent
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DOCS_DIR = PROJECT_ROOT / "docs"
 OUTPUT_DIR = PROJECT_ROOT / "output" / "html"
 COMICS_DIR = PROJECT_ROOT / "comics"
@@ -29,7 +33,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{title} - Learn Nanobot 面试学习指南</title>
+    <title>{title} - Learn Fluxbot 面试学习指南</title>
     <style>
         * {{ margin: 0; padding: 0; box-sizing: border-box; }}
         body {{
@@ -79,63 +83,83 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         hr {{ border: none; border-top: 1px solid #ddd; margin: 20px 0; }}
         ul, ol {{ padding-left: 25px; }}
         li {{ margin: 5px 0; }}
+        p {{ margin: 10px 0; }}
+        body {{ overflow-wrap: anywhere; }}
+        @media (max-width: 640px) {{
+            body {{ padding: 12px; }}
+            table {{ display: block; overflow-x: auto; }}
+            th, td {{ padding: 6px; min-width: 100px; }}
+        }}
     </style>
 </head>
 <body>
     <div class="nav">
-        <a href="../index.html">首页</a> |
-        <a href="../index.html">目录</a> |
-        <a href="https://github.com/bcefghj/learn-nanobot">GitHub</a>
+        <a href="{home}">学习目录</a> |
+        <a href="https://github.com/xie-good/learn-fluxbot">GitHub</a>
     </div>
     {content}
     <hr>
     <p style="text-align: center; color: #999; margin-top: 30px;">
-        Learn Nanobot 面试学习指南 | MIT License |
-        <a href="https://github.com/bcefghj/learn-nanobot">GitHub</a>
+        Learn Fluxbot 面试学习指南 | MIT License |
+        <a href="https://github.com/xie-good/learn-fluxbot">GitHub</a>
     </p>
 </body>
 </html>"""
 
-def convert_md_to_html(md_path: Path, output_path: Path, title: str):
-    md_content = md_path.read_text(encoding="utf-8")
+def html_path(path: Path) -> Path:
+    return path.with_name("index.html") if path.name == "README.md" else path.with_suffix(".html")
+
+
+def rewrite_link(match: re.Match) -> str:
+    """保持 Markdown 的相对目录结构，外部链接和页内定位不变。"""
+    url = urlsplit(match.group(1))
+    if url.scheme or url.netloc or not url.path:
+        return match.group(0)
+    path = Path(url.path)
+    if path.suffix == ".md":
+        path = html_path(path)
+    elif url.path.endswith("/"):
+        path /= "index.html"
+    else:
+        return match.group(0)
+    return 'href="' + urlunsplit(url._replace(path=path.as_posix())) + '"'
+
+
+def convert_md_to_html(md_path: Path):
+    relative = md_path.relative_to(PROJECT_ROOT)
+    output_path = OUTPUT_DIR / html_path(relative)
+    md_content = md_path.read_text(encoding="utf-8-sig")
+    title = next((line[2:] for line in md_content.splitlines() if line.startswith("# ")), md_path.stem)
     html_content = markdown.markdown(
         md_content,
         extensions=["tables", "fenced_code", "toc", "attr_list"],
+        extension_configs={"toc": {"slugify": slugify_unicode}},
     )
-    full_html = HTML_TEMPLATE.format(title=title, content=html_content)
+    home = Path(os.path.relpath(OUTPUT_DIR / "index.html", output_path.parent)).as_posix()
+    full_html = HTML_TEMPLATE.format(
+        home=home, title=html.escape(title),
+        content=re.sub(r'href="([^"]+)"', rewrite_link, html_content),
+    )
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(full_html, encoding="utf-8")
     print(f"  Generated: {output_path.relative_to(PROJECT_ROOT)}")
 
 
 def main():
-    print("=" * 60)
-    print("Learn Nanobot - HTML Generator")
-    print("=" * 60)
+    print("Learn Fluxbot - HTML Generator")
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    convert_md_to_html(PROJECT_ROOT / "README.md")
+    for directory in (DOCS_DIR, PROJECT_ROOT / "projects"):
+        for page in sorted(directory.rglob("*.md")):
+            convert_md_to_html(page)
 
-    if OUTPUT_DIR.exists():
-        shutil.rmtree(OUTPUT_DIR)
-    OUTPUT_DIR.mkdir(parents=True)
-
-    comics_out = OUTPUT_DIR / "comics"
-    if COMICS_DIR.exists():
-        shutil.copytree(COMICS_DIR, comics_out)
-        print(f"  Copied comics to {comics_out.relative_to(PROJECT_ROOT)}")
-
-    readme = PROJECT_ROOT / "README.md"
-    if readme.exists():
-        convert_md_to_html(readme, OUTPUT_DIR / "index.html", "首页")
-
-    for doc_dir in sorted(DOCS_DIR.iterdir()):
-        if not doc_dir.is_dir():
-            continue
-        readme = doc_dir / "README.md"
-        if readme.exists():
-            title = doc_dir.name.replace("-", " ").title()
-            out_path = OUTPUT_DIR / doc_dir.name / "index.html"
-            convert_md_to_html(readme, out_path, title)
-
-    print(f"\nDone! HTML files generated in: {OUTPUT_DIR}")
+    assets = [PROJECT_ROOT / "LICENSE", *COMICS_DIR.glob("*.png")]
+    for pattern in ("*.py", "requirements.txt"):
+        assets.extend((PROJECT_ROOT / "projects").rglob(pattern))
+    for source in assets:
+        target = OUTPUT_DIR / source.relative_to(PROJECT_ROOT)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
     print(f"Open {OUTPUT_DIR / 'index.html'} to start reading.")
 
 

@@ -49,7 +49,7 @@ Thumbs.db
 output/
 *.pdf
 
-# Nanobot workspace
+# Local exercise workspace
 workspace/
 *.db
 *.log

@@ -2,7 +2,7 @@
 天气查询 MCP Server
 
 一个简单的 MCP Server 示例，提供天气查询功能。
-用于演示如何开发自定义 MCP Server 并接入 Nanobot。
+用于演示如何开发自定义 MCP Server 并接入 Fluxbot。
 
 运行方式: python weather_server.py
 """
