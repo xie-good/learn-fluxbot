@@ -18,7 +18,37 @@ fluxbot/
 webui/src/       React 与 TypeScript
 ~~~
 
-## 4.2 第一遍：跟踪一轮聊天
+## 4.2 一条消息的完整执行路线
+
+这一节和下一节使用同一个例子：用户在 WebUI 输入「帮我列出两条选题」。先看请求从哪里进、结果从哪里出，再沿着中间的模型和工具往返逐步对照。
+
+~~~mermaid
+flowchart TD
+    Start["网关启动：组装总线、Agent 和渠道"] --> In["WebUI 消息入站：校验会话并派发"]
+    In --> Loop["AgentLoop：选模型预设、准备会话上下文"]
+    Loop --> Req["AgentRunner 经 Provider 请求模型"]
+    Req --> Reply{"模型返回什么？"}
+    Reply -->|提出工具调用| Validate["校验工具名、JSON Schema 和权限"]
+    Validate -->|允许| Execute["运行工具"]
+    Validate -->|不允许| Result["用调用 ID 回传结果或错误"]
+    Execute --> Result
+    Result --> Req
+    Reply -->|正常完成| Final["保存本轮并投回原会话"]
+    Reply -->|失败或用尽预算| Stop["按失败或预算规则收束"]
+~~~
+
+### 从网关启动到消息入站
+
+`fluxbot gateway` 进入 `fluxbot/cli/gateway_runtime.py` 的运行组装：创建消息总线，按配置创建 AgentLoop 和渠道管理器，再启动 Agent 与渠道的异步任务。浏览器负责提交和显示；网关才是运行模型和工具的进程。
+
+接下来跟踪这条普通聊天消息：
+
+1. **接收入站**：`webui/inbound_commands.py` 接收浏览器消息，确认会话归属和代次，再交给渠道传输层。规范化的 `InboundMessage` 进入 AgentLoop。WebUI 的接收回执只表示消息已被接纳，不表示模型答完。
+2. **准备会话**：Loop 沿会话队列处理，确定工作区、模型预设和本轮上下文，读取历史，再调用 AgentRunner。命令、审批按钮和普通聊天不是同一条执行路径。
+3. **执行一轮**：Runner 向 Provider 发出模型请求。模型需要工具时，应用负责校验、执行，把结果交回模型。没有工具调用时，按结束状态处理最终文字、错误或截断。
+4. **回到界面**：流式文字用于即时显示；轮次结束后按原会话和代次提交并投递。持久化历史和浏览器临时接到的流式增量不能画等号。
+
+### 按顺序找文件
 
 | 顺序 | 路径 | 记录的问题 |
 |---|---|---|
@@ -40,9 +70,9 @@ async def run_turn(inbound, sessions, runner):
 
 模型慢不代表 SQLite 要一直锁住。保存时重核代次，可防止旧轮写入新会话。
 
-## 4.3 从一条消息追到工具结果
+## 4.3 展开中间环节：模型与工具怎么往返
 
-假设用户说「帮我列出两条选题」。下面用虚构的只读工具 `list_topics` 示范，不对应真实 Fluxbot 工具，也不读取线上数据。
+沿用上一节的选题请求。下面用虚构的只读工具 `list_topics` 示范，不对应真实 Fluxbot 工具，也不读取线上数据。
 
 ### A. 选哪个模型？请求里带什么？
 
@@ -188,7 +218,7 @@ print("通过：只执行了一次，参数错误和拒答都没有触发执行"
 
 练习里结果暂用 Python 对象方便断言。发给模型前，实际的 Provider 会按接入协议序列化。试着把成功那一行也改成 `{"limit":"2"}`：第二次仍不会执行，同一份错误参数不会因为「再试一次」而突然变合法。
 
-## 4.4 第三遍：追创作者真正拍板的地方
+## 4.4 再看业务分支：创作者在哪里拍板
 
 1. fluxbot/webui/onboarding_api.py 和 fluxbot/creator/assembler.py：编辑档案不是新建，现有 profile_id 不变。
 2. fluxbot/creator/radar.py、fluxbot/creator/store.py：从证据到快照，再找活跃档案和原话题。
