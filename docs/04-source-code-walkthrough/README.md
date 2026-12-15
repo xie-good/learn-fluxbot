@@ -1,6 +1,6 @@
 # 04 - 源码阅读路线
 
-> **学习目标**：不追求记住行号。以 Fluxbot main@c84662f 的静态结构为准，理解谁持有状态、谁调用谁、失败从哪里回来。本章不包含私有实现；代码均为教学伪代码。
+> **学习目标**：不追求记住行号。以 Fluxbot main@c84662f 的静态结构为准，理解谁持有状态、谁调用谁、失败从哪里回来。本章不包含私有实现。示例消息、JSON 和实验均为独立编写的教学材料。
 
 ## 4.1 建一份最小源码地图
 
@@ -22,10 +22,10 @@ webui/src/       React 与 TypeScript
 
 | 顺序 | 路径 | 记录的问题 |
 |---|---|---|
-| 1 | fluxbot/bus/events.py → fluxbot/bus/queue.py | 何时产生入站和出站事件？ |
+| 1 | fluxbot/webui/inbound_commands.py → fluxbot/bus/events.py → fluxbot/bus/queue.py | WebUI 接纳、入队和出站分别发生在哪一层？ |
 | 2 | fluxbot/agent/loop.py → fluxbot/agent/context.py | 会话、工作区、近期上下文如何选？ |
 | 3 | fluxbot/agent/runner.py | 调模型、发工具调用、做最终回复怎样分层？ |
-| 4 | fluxbot/agent/tools/registry.py → fluxbot/agent/tools/schema.py | 谁判断参数无效？ |
+| 4 | fluxbot/agent/tools/execution.py → fluxbot/agent/tools/registry.py → fluxbot/agent/tools/json_schema.py | 谁判断参数无效？ |
 | 5 | fluxbot/session/manager.py → fluxbot/webui/outbound_delivery.py | 什么时候落盘？旧会话结果还能投递吗？ |
 
 ~~~python
@@ -40,11 +40,153 @@ async def run_turn(inbound, sessions, runner):
 
 模型慢不代表 SQLite 要一直锁住。保存时重核代次，可防止旧轮写入新会话。
 
-## 4.3 第二遍：跟踪一次工具失败
+## 4.3 从一条消息追到工具结果
 
-工具基类在 fluxbot/agent/tools/base.py；Loader 和 Registry 负责发现、注册、校验和执行。共享工具实例不能保存每轮用户状态，调用时用 current_request_context() 读取。可预见的失败返回 ToolResult.error(...)；让错误能指导修正，不回传秘密或服务端绝对路径。
+假设用户说「帮我列出两条选题」。下面用虚构的只读工具 `list_topics` 示范，不对应真实 Fluxbot 工具，也不读取线上数据。
 
-MCP 看 fluxbot/agent/tools/mcp.py 的连接提供方与包装器。工具可连接不代表有权限，也不代表模型能直接连任意网站。
+### A. 选哪个模型？请求里带什么？
+
+先分清两种选择。**由应用选模型**：`AgentLoop.runtime_for_session` 从会话取模型预设及选项，没有指定就用默认运行时；每条消息携带的可用选项也可能覆盖本轮设置。Provider 根据配置适配具体模型接口。**由模型提出工具调用**：Runner 将本轮可用工具的名称、描述、参数 Schema 随请求发送，模型依据用户意图和工具描述决定直接答复还是提出工具调用，应用再作执行判断。给模型看见工具，与用户授权执行，是两回事。
+
+在 `agent/runner.py` 跟踪 `_prepare_model_request` 到 `_invoke_model`。输入包括系统上下文、按预算准备的历史、用户本轮输入、可用工具定义、模型标识和生成选项。以 OpenAI 兼容的 Chat Completions 形状举例，以下省略了系统上下文和历史：
+
+~~~json
+{
+  "model": "example-model",
+  "messages": [{"role": "user", "content": "帮我列出两条选题"}],
+  "tool_choice": "auto",
+  "tools": [{
+    "type": "function",
+    "function": {
+      "name": "list_topics",
+      "description": "读取候选选题列表",
+      "parameters": {
+        "type": "object",
+        "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 3}},
+        "required": ["limit"],
+        "additionalProperties": false
+      }
+    }
+  }]
+}
+~~~
+
+`auto` 不保证会调用工具。Responses 等接口的事件和字段形状不同，Fluxbot 在 Provider 层适配，Runner 不依赖浏览器去解释这些协议差异。
+
+### B. 模型怎么返回？什么时候才执行？
+
+本地工具调用不是外部平台主动打到你服务器的 webhook。应用发出模型请求后，从同一请求拿到响应；如果开了流式，Provider 先收集文字和工具参数的增量，将文字交给输出回调，把拼完的调用整理成统一的工具请求。参数的第一段可能还不是合法 JSON，因此收到半个流式片段时不会执行本地工具。
+
+拿到完整响应后，Runner 同时检查**是否有工具调用**和**结束状态是否允许执行**。例如兼容 API 可能返回以下调用，`arguments` 在这类接口上是一个 JSON 字符串：
+
+~~~json
+{
+  "id": "call_demo_1",
+  "type": "function",
+  "function": {"name": "list_topics", "arguments": "{\"limit\":2}"}
+}
+~~~
+
+无调用而正常结束时，处理最终文字；供应商报错、拒答或内容过滤时，不能仅凭响应里还有调用字段就执行。供应商托管工具与应用本地工具也不同：前者可由 Provider 发事件告知进度，后者由应用执行。
+
+### C. JSON Schema 怎么检验？谁真正执行？
+
+| 顺序 | 检查 | 示例 |
+|---|---|---|
+| 1. 识别调用 | 调用能否解析，名称是否在当前注册表中 | `unknown_tool` 没有对应实现 |
+| 2. 检验参数 | 解析出 JSON 对象，再用该工具自己的 Schema 验证 | `{"limit":"2"}` 是合法 JSON，但类型错误；`{}` 缺字段；`{"limit":4}` 超范围 |
+| 3. 检查权限和业务条件 | 执行前的 Hook 与工具本身的约束分别处理 | 传参合法不等于可以写入或发布 |
+| 4. 执行并记结果 | 执行器调用注册的实现，收集状态和结果 | 同一批多个调用用调用 ID 分别对账 |
+
+阅读顺序：`execution.py` → `registry.py` 的 `prepare_call` → `base.py` 的 `validate_params` → `json_schema.py`。本案例检验的是实例数据；在线实现还会先检查 Schema 定义是否合法，默认方言为 Draft 2020-12。参数对象的兼容解包不会把字段内的字符串 `"2"` 转成整数。是否允许额外字段，要看工具自己的 Schema 是否声明 `additionalProperties: false`。
+
+校验未过不会调用工具。校验通过后，执行层才把具名参数传给工具实现。对当前轮次来说，工具可以是本地实现，也可以是 MCP 包装器；模型只看到 Tool 定义和结果。
+
+### D. 工具结果如何回传？为什么还要再调一次模型？
+
+Runner 先保留模型发出的 assistant 工具调用记录，再把每个结果放进 `role: tool` 的消息，绑定原始调用 ID。下一次模型请求同时看到调用和结果，才能继续决定是用另一个工具，还是组织最终回复：
+
+~~~json
+{
+  "role": "tool",
+  "tool_call_id": "call_demo_1",
+  "name": "list_topics",
+  "content": "选题 A：离线字幕工具；选题 B：开源剪辑模板"
+}
+~~~
+
+工具结果不是用户的一条新消息，也不会自行变成最终回复。调试时对照 **会话 → 本轮模型请求 → 调用 ID → 工具结果 → 下一次模型请求**，不要用显示名确认对应关系。
+
+### E. 工具失败怎么重试？不要把四种情况混在一起
+
+| 失败点 | Fluxbot 当前处理 | 怎么判断下一步 |
+|---|---|---|
+| 模型请求暂时失败，例如部分限流或连接错误 | Provider 层识别可重试故障，按策略等待再发模型请求；并非所有错误都重试，流式请求还要考虑已输出的内容 | 查模型请求是否成功、是否已有可见输出；不要因此再执行一个工具 |
+| 模型响应中的调用结构全被判无效 | 在符合工具结束状态时，Runner 可要求模型重发一次；仍全无效则改发一次不带工具的请求 | 尚无对应工具执行，重发的是模型请求 |
+| 参数错误、工具异常或明确失败 | 执行层返回错误结果给模型；通常由模型在后续迭代决定修正参数、调整方案还是说明失败，不是 Registry 固定把原调用重跑 | `{"limit":"2"}` 修成 `{"limit":2}` 后才允许执行；权限拒绝不能靠换工具绕过 |
+| 有副作用的工具中断、结果未知 | Runner 有中断和检查点处理；对中断后无法确认的调用，错误提示要求先检查是否已生效 | 先按稳定业务标识查回执或状态；没有证据不能把「没收到结果」当成「没执行」，更不能直接重发 |
+
+**离线验收**：用合成响应先给 `{"limit":"2"}`，再给 `{"limit":2}`，最后给普通文字。预期是 **3 次模型响应、1 次真实工具执行（仅指练习中的本地函数）、1 条最终回复**。再送出一份正常的超限 JSON，应仍返回校验错误；拿掉工具结束状态并模拟拒答，工具执行次数应为零。实际断点可依次放到 `runner.py` 的 `_request_model`、`registry.py` 的 `prepare_call`、`execution.py` 的执行边界。
+
+### F. 动手：验证失败的调用不会执行
+
+已装 `jsonschema` 后，把下面代码保存为 `trace_demo.py`，运行 `python trace_demo.py`。模型响应在这里用三条合成数据代替，运行过程不联网、不用 API Key；这里只验证本地函数执行边界，不仿真生产网关。
+
+~~~python
+import json
+from jsonschema import Draft202012Validator
+
+schema = {
+    "type": "object",
+    "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 3}},
+    "required": ["limit"],
+    "additionalProperties": False,
+}
+Draft202012Validator.check_schema(schema)
+validator = Draft202012Validator(schema)
+catalog = ["离线字幕工具", "开源剪辑模板", "自动生成封面"]
+executed = []
+
+def list_topics(limit):
+    executed.append(limit)
+    return catalog[:limit]
+
+def handle_reply(reply):
+    call = reply.get("call")
+    if reply["finish"] != "tool_calls" or not call:
+        return None
+    if call["name"] != "list_topics":
+        payload = {"error": "未注册的工具"}
+    else:
+        try:
+            args = json.loads(call["arguments"])
+        except json.JSONDecodeError:
+            payload = {"error": "参数不是合法 JSON"}
+        else:
+            errors = [e.message for e in validator.iter_errors(args)]
+            payload = {"error": errors} if errors else {"topics": list_topics(**args)}
+    return {"role": "tool", "tool_call_id": call["id"], "content": payload}
+
+def mock_call(call_id, arguments, finish="tool_calls"):
+    return {"finish": finish, "call": {
+        "id": call_id, "name": "list_topics", "arguments": arguments
+    }}
+
+bad = handle_reply(mock_call("call_1", '{"limit":"2"}'))
+assert bad["tool_call_id"] == "call_1" and "error" in bad["content"]
+assert not executed
+good = handle_reply(mock_call("call_2", '{"limit":2}'))
+assert good["tool_call_id"] == "call_2" and len(good["content"]["topics"]) == 2
+assert handle_reply({"finish": "stop", "text": "这是两条选题。"}) is None
+
+for raw in ("{}", '{"limit":4}', '{"limit":2,"extra":true}', "[]", "{"):
+    assert "error" in handle_reply(mock_call("edge", raw))["content"]
+assert handle_reply(mock_call("blocked", '{"limit":2}', "refusal")) is None
+assert executed == [2]
+print("通过：只执行了一次，参数错误和拒答都没有触发执行")
+~~~
+
+练习里结果暂用 Python 对象方便断言。发给模型前，实际的 Provider 会按接入协议序列化。试着把成功那一行也改成 `{"limit":"2"}`：第二次仍不会执行，同一份错误参数不会因为「再试一次」而突然变合法。
 
 ## 4.4 第三遍：追创作者真正拍板的地方
 
